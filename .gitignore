@@ -1,0 +1,6 @@
+train_cpu
+train_gpu
+gradcheck
+test_gpu
+data/input.txt
+*.o
