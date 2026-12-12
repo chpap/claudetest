@@ -43,6 +43,82 @@ Requirements: g++ with C++17, the CUDA toolkit (`nvcc`), and an NVIDIA GPU of th
 7. `tests/test_gpu_vs_cpu.cu` runs both on identical weights and data, then diffs every tensor.
 8. `src/train_cpu.cpp`, `src/train_gpu.cu`: the training loops and sampling.
 
+## Translation: teaching the model to translate
+
+The same GPT can learn to translate. Every training example is one sentence pair laid out as
+
+```
+<to-Greek tag> Good morning. <SEP> Καλημέρα. <EOS>
+```
+
+and the loss only counts the bytes after `<SEP>` (targets before it are `-1`, which the cross-entropy ignores, like PyTorch's `ignore_index`). The model reads the source for free and is graded only on the translation. To translate, feed `<tag> source <SEP>` and pick the most likely next byte until it emits `<EOS>`. The tags and separators are control bytes, so the vocabulary stays at 256. This is the same recipe instruction-tuned LLMs use, without the pretraining. Code: `src/mt.h` (data, masking, greedy decoding, chrF, checkpoints), `src/mt_cpu.cpp`, `src/mt_gpu.cu`.
+
+### 1. A five-minute check on the CPU
+
+`data/toy_numbers.py` writes a tiny English ↔ Greek task: numbers in words, from 1 to 9999 (`four thousand two hundred and seven` ↔ `τέσσερις χιλιάδες διακόσια επτά`). It has real structure to learn, like word order, "and", εκατό vs εκατόν, and τρεις/τέσσερις before χιλιάδες.
+
+```bash
+python3 data/toy_numbers.py   # the 2500-step run below takes ~5 min and reaches chrF ~79
+make mt_cpu
+./mt_cpu train --data data/translate_toy --steps 2500 --layers 2 --embd 64 --heads 4 --ctx 128 --batch 8 --lr 2e-3 --eval-every 500 --ckpt toy.bin
+./mt_cpu eval  --data data/translate_toy --ckpt toy.bin --n 300
+echo "three thousand and twelve" | ./mt_cpu translate --data data/translate_toy --ckpt toy.bin
+```
+
+### 2. Real corpora
+
+`data/prepare_translation.py` builds `data/translate/{train,val,test}.tsv` from [OPUS](https://opus.nlpl.eu) corpora, your own line-aligned files, or both. It cleans, deduplicates and length-filters the pairs, and keeps val/test sentences out of training. It needs only the Python standard library.
+
+```bash
+python3 data/prepare_translation.py --src en --tgt el --opus Europarl --opus TED2020
+# several translations of the same work, line-aligned (line N = the same verse in every file):
+python3 data/prepare_translation.py --src el --tgt en --pair odyssey.el odyssey_a.en --pair odyssey.el odyssey_b.en
+# huge web-mined corpora: cap what is read from each
+python3 data/prepare_translation.py --opus CCMatrix --max-per-source 3000000
+```
+
+| Corpus (en–el) | Size | Notes |
+|---|---|---|
+| bible-uedin | ~60k verses | one work, many translations |
+| TED2020 | ~400k | talks, conversational |
+| Europarl | ~1.3M | parliament debates, formal |
+| WikiMatrix | ~600k | mined from Wikipedia, noisier |
+| OpenSubtitles | ~30M | short lines |
+| CCMatrix | ~50M | web-mined, noisy, multi-GB download |
+
+Pairs longer than the context (`--ctx`, 256 bytes by default; Greek is 2 bytes per letter in UTF-8) are dropped, so the model sees short and medium sentences only.
+
+### 3. Train on the GPU
+
+```bash
+make mt_gpu ARCH=sm_61
+./test_gpu                       # now also checks the masked loss
+./mt_gpu train --steps 20000     # L=6, C=256, NH=8, T=256, B=16: ~4.8M params, ~1.7 GB on the GPU
+./mt_gpu eval --to el --n 1000   # chrF on the test set
+./mt_gpu translate --to el       # interactive; --to en for the other direction
+```
+
+It trains both directions at once (`--dir both`). Every `--eval-every` steps it prints the validation loss, three sample translations and a chrF score, then saves `mt.bin`. `--resume` continues from `mt.bin`, but restarts the optimizer and the LR schedule. If memory runs out, lower `--batch`. The attention matrices grow with T².
+
+**chrF** is the character n-gram F-score (n = 1..6, recall weighted 2×), the usual metric for character-level models and for languages with rich morphology like Greek. It runs from 0 to 100 and matches sacreBLEU's `chrF` to within ~0.01. As a rough guide, below 30 is mostly noise, 40–50 gets the gist across, and production systems score around 60+ on Europarl.
+
+Expect a small byte-level model trained from scratch to produce rough but recognisable translations on Europarl-style text. That is the point of step 4.
+
+### 4. Compare: LoRA fine-tune of a pretrained LLM (PyTorch)
+
+`finetune/finetune_lora.py` reads the same TSV files and fine-tunes a small pretrained multilingual LLM (default `Qwen/Qwen3-0.6B-Base`) with LoRA. It uses the same recipe: a prompt, and a loss on the translation only (labels `-100` on the prompt).
+
+```bash
+# GTX 10xx: the CUDA 12.8+ PyTorch wheels dropped Pascal, so use the cu126 index
+pip install "torch<2.15" --index-url https://download.pytorch.org/whl/cu126
+pip install -r finetune/requirements.txt
+python3 finetune/finetune_lora.py train --steps 2000 --eval-before   # prints the zero-shot chrF first
+python3 finetune/finetune_lora.py eval --n 1000                      # add --base to score the untouched model
+echo "Good morning, everyone." | python3 finetune/finetune_lora.py translate
+```
+
+It runs in fp32 because Pascal has no bf16 and very slow fp16. Qwen3-0.6B needs about 5 GB at `--batch 8`, so a 6 GB card is enough. On a 3 GB card, use `--batch 2 --accum 4`, or a smaller `--model`. Comparing three chrF scores on the same test set is the lesson: tinygpt from scratch, the base LLM zero-shot, and the LLM after LoRA.
+
 ## Plan / exercises, roughly in order
 
 The first working version is in place. These are good next steps, each one a lesson on its own:

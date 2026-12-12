@@ -6,9 +6,9 @@ CXX ?= g++
 CXXFLAGS = -O3 -march=native -std=c++17 -Wall
 NVCCFLAGS = -O3 -std=c++17 -arch=$(ARCH)
 
-all: train_cpu train_gpu gradcheck test_gpu
+all: train_cpu train_gpu gradcheck test_gpu mt_cpu mt_gpu
 
-cpu: train_cpu gradcheck
+cpu: train_cpu gradcheck mt_cpu
 
 train_cpu: src/train_cpu.cpp src/gpt_cpu.h src/cpu_ops.h src/gpt.h
 	$(CXX) $(CXXFLAGS) -o $@ $<
@@ -22,7 +22,13 @@ train_gpu: src/train_gpu.cu src/gpt_gpu.cuh src/gpu_ops.cuh src/gpt.h
 test_gpu: tests/test_gpu_vs_cpu.cu src/gpt_gpu.cuh src/gpu_ops.cuh src/gpt_cpu.h src/cpu_ops.h src/gpt.h
 	$(NVCC) $(NVCCFLAGS) -o $@ $<
 
+mt_cpu: src/mt_cpu.cpp src/mt.h src/gpt_cpu.h src/cpu_ops.h src/gpt.h
+	$(CXX) $(CXXFLAGS) -o $@ $<
+
+mt_gpu: src/mt_gpu.cu src/mt.h src/gpt_gpu.cuh src/gpu_ops.cuh src/gpt.h
+	$(NVCC) $(NVCCFLAGS) -o $@ $<
+
 clean:
-	rm -f train_cpu train_gpu gradcheck test_gpu
+	rm -f train_cpu train_gpu gradcheck test_gpu mt_cpu mt_gpu
 
 .PHONY: all cpu clean

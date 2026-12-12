@@ -42,6 +42,10 @@ int main() {
 
     for (int step = 1; step <= 3; step++) {
         loader.next_batch();
+        // Step 3 ignores the first half of every row (target -1), the way
+        // translation training ignores the source sentence.
+        if (step == 3)
+            for (int b = 0; b < B; b++) for (int t = 0; t < T / 2; t++) loader.targets[b * T + t] = -1;
         cpu_model.forward(loader.inputs.data(), loader.targets.data(), B, T);
         gpu_model.forward(loader.inputs.data(), loader.targets.data(), B, T);
         printf("== step %d: loss cpu %.6f  gpu %.6f\n", step, cpu_model.mean_loss, gpu_model.mean_loss);

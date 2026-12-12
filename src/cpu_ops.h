@@ -245,8 +245,11 @@ inline void softmax_forward(F* probs, const F* logits, int N, int V) {
 }
 
 template <typename F>
+// A target of -1 means "no target here" (PyTorch calls this ignore_index):
+// the position gets loss 0 and no gradient. Translation training uses it so
+// the model is only graded on the translation, not on the source sentence.
 inline void crossentropy_forward(F* losses, const F* probs, const int* targets, int N, int V) {
-    for (int n = 0; n < N; n++) losses[n] = -std::log(probs[n * V + targets[n]]);
+    for (int n = 0; n < N; n++) losses[n] = targets[n] < 0 ? F(0) : -std::log(probs[n * V + targets[n]]);
 }
 
 // Softmax + cross-entropy together have the famously simple gradient
@@ -255,6 +258,7 @@ template <typename F>
 inline void crossentropy_softmax_backward(F* dlogits, const F* dlosses, const F* probs,
                                           const int* targets, int N, int V) {
     for (int n = 0; n < N; n++) {
+        if (targets[n] < 0) continue;  // ignored position: no gradient
         const F* p = probs + n * V;
         F* dl = dlogits + n * V;
         for (int i = 0; i < V; i++) dl[i] += (p[i] - (i == targets[n] ? F(1) : F(0))) * dlosses[n];

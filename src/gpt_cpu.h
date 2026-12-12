@@ -21,6 +21,7 @@ struct GPTCPU_T {
     ActsT<F> acts, grad_acts;
     std::vector<int> inputs, targets;
     double mean_loss = -1.0;
+    int n_targets = 0;  // positions with a real target (target != -1)
 
     GPTCPU_T(const Config& c, uint64_t seed) : cfg(c) {
         param_sizes(cfg, psizes);
@@ -106,8 +107,9 @@ struct GPTCPU_T {
         if (tgt) {
             cpu::crossentropy_forward(a[A_LOSSES], a[A_PROBS], tgt, BT, V);
             double s = 0.0;
-            for (int i = 0; i < BT; i++) s += a[A_LOSSES][i];
-            mean_loss = s / BT;
+            n_targets = 0;
+            for (int i = 0; i < BT; i++) { s += a[A_LOSSES][i]; n_targets += tgt[i] >= 0; }
+            mean_loss = n_targets ? s / n_targets : 0.0;
         } else {
             mean_loss = -1.0;
         }
@@ -125,9 +127,9 @@ struct GPTCPU_T {
         F** a = acts.t;  F** da = grad_acts.t;
         F** p = params.t; F** dp = grads.t;
 
-        // The loss is the MEAN over all B*T positions, so each position's loss
-        // gets gradient 1/(B*T).
-        for (int i = 0; i < BT; i++) da[A_LOSSES][i] = F(1) / BT;
+        // The loss is the MEAN over the positions that have a target (all B*T
+        // of them in plain language modelling), so each one gets 1/n_targets.
+        for (int i = 0; i < BT; i++) da[A_LOSSES][i] = targets[i] >= 0 ? F(1) / n_targets : F(0);
         cpu::crossentropy_softmax_backward(da[A_LOGITS], da[A_LOSSES], a[A_PROBS], targets.data(), BT, V);
         cpu::matmul_backward(da[A_LNF], dp[P_WTE], (F*)nullptr, da[A_LOGITS], a[A_LNF], p[P_WTE], BT, C, V);
         F* xL = a[A_RESIDUAL3] + (L - 1) * BT * C;
@@ -174,6 +176,14 @@ struct GPTCPU_T {
         }
         cpu::encoder_backward(dp[P_WTE], dp[P_WPE], da[A_ENCODED], inputs.data(), B, T, C);
     }
+
+    // Probabilities for one position (row = b*T + t) after forward().
+    void probs_row(int row, float* out) const {
+        const F* p = acts.t[A_PROBS] + (size_t)row * cfg.vocab_size;
+        for (int i = 0; i < cfg.vocab_size; i++) out[i] = (float)p[i];
+    }
+    void get_params(std::vector<float>& out) const { out.assign(params_mem.begin(), params_mem.end()); }
+    void set_params(const std::vector<float>& in) { std::copy(in.begin(), in.end(), params_mem.begin()); }
 
     void update(float lr, int step, float wd = 0.0f) {
         cpu::adamw_update(params_mem.data(), grads_mem.data(), m_mem.data(), v_mem.data(), num_params,
