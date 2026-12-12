@@ -10,3 +10,5 @@ mt_gpu
 data/translate/
 data/downloads/
 data/translate_toy/
+__pycache__/
+lora-mt/
