@@ -2,7 +2,7 @@
 # because the CUDA 12.8+ wheels no longer include Pascal, and cu126 wheels stop
 # after PyTorch 2.14:
 #   pip install "torch<2.15" --index-url https://download.pytorch.org/whl/cu126
-# Newer GPUs can use the default torch wheel.
+# Newer GPUs and Apple Silicon Macs (MPS) can use the default torch wheel.
 torch
 transformers>=4.51   # Qwen3 support
 peft

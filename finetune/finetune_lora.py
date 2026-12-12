@@ -20,6 +20,12 @@ fp32. Qwen3-0.6B in fp32 takes ~2.4 GB for the weights plus ~1-2 GB for
 activations at the default batch size; use --batch 2 if you run out of
 memory, or a smaller --model on a 3 GB card.
 
+Apple Silicon Macs: the Apple GPU is used automatically through PyTorch's MPS
+backend (or pass --device mps). It also runs in fp32, and the weights live in
+unified memory, so a Mac with 16 GB handles Qwen3-0.6B at the default batch.
+If an operation is missing on MPS, run with PYTORCH_ENABLE_MPS_FALLBACK=1 so
+it falls back to the CPU.
+
     pip install -r finetune/requirements.txt
     python3 finetune/finetune_lora.py train --steps 2000
     python3 finetune/finetune_lora.py eval --n 500
@@ -157,7 +163,15 @@ def evaluate(model, tok, pairs, la, lb, to_b, n, show=3):
 # ---------------------------------------------------------------------------
 
 def load_model(args, adapter=None):
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = args.device
+    if device == "auto":  # NVIDIA GPU, else Apple GPU (MPS), else CPU
+        if torch.cuda.is_available():
+            device = "cuda"
+        elif torch.backends.mps.is_available():
+            device = "mps"
+        else:
+            device = "cpu"
+    print(f"device: {device}")
     tok = AutoTokenizer.from_pretrained(args.model)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
@@ -265,6 +279,8 @@ def main():
     ap.add_argument("--no-grad-ckpt", dest="grad_ckpt", action="store_false")
     ap.add_argument("--eval-before", action="store_true", help="score the base model first")
     ap.add_argument("--base", action="store_true", help="eval/translate with the base model, no adapter")
+    ap.add_argument("--device", default="auto", choices=["auto", "cuda", "mps", "cpu"],
+                    help="auto picks cuda, then mps (Apple GPU), then cpu")
     ap.add_argument("--seed", type=int, default=1)
     args = ap.parse_args()
     {"train": cmd_train, "eval": cmd_eval, "translate": cmd_translate}[args.cmd](args)

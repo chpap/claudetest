@@ -4,6 +4,10 @@ ARCH ?= sm_61
 NVCC ?= nvcc
 CXX ?= g++
 CXXFLAGS = -O3 -march=native -std=c++17 -Wall
+# Apple clang on Apple Silicon rejects -march=native; it tunes for the host CPU anyway.
+ifeq ($(shell uname -s),Darwin)
+CXXFLAGS = -O3 -std=c++17 -Wall
+endif
 NVCCFLAGS = -O3 -std=c++17 -arch=$(ARCH)
 
 all: train_cpu train_gpu gradcheck test_gpu mt_cpu mt_gpu

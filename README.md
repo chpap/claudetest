@@ -117,7 +117,9 @@ python3 finetune/finetune_lora.py eval --n 1000                      # add --bas
 echo "Good morning, everyone." | python3 finetune/finetune_lora.py translate
 ```
 
-It runs in fp32 because Pascal has no bf16 and very slow fp16. Qwen3-0.6B needs about 5 GB at `--batch 8`, so a 6 GB card is enough. On a 3 GB card, use `--batch 2 --accum 4`, or a smaller `--model`. Comparing three chrF scores on the same test set is the lesson: tinygpt from scratch, the base LLM zero-shot, and the LLM after LoRA.
+It runs in fp32 because Pascal has no bf16 and very slow fp16. Qwen3-0.6B needs about 5 GB at `--batch 8`, so a 6 GB card is enough. On a 3 GB card, use `--batch 2 --accum 4`, or a smaller `--model`. On an Apple Silicon Mac it uses the Apple GPU through PyTorch's MPS backend automatically (plain `pip install torch`; force it with `--device mps`). If an operation is missing there, set `PYTORCH_ENABLE_MPS_FALLBACK=1`. The CUDA programs can't run on a Mac, but `make cpu` and `./mt_cpu` do.
+
+Comparing three chrF scores on the same test set is the lesson: tinygpt from scratch, the base LLM zero-shot, and the LLM after LoRA.
 
 ## Plan / exercises, roughly in order
 
