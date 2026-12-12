@@ -305,15 +305,17 @@ __global__ void softmax_crossentropy_forward_kernel(float* probs, float* losses,
     for (int i = lane; i < V; i += 32) { float e = expf(l[i] - m); p[i] = e; s += e; }
     float inv = 1.0f / warp_sum(s);
     for (int i = lane; i < V; i += 32) p[i] *= inv;
-    if (targets && lane == 0) losses[row] = -logf(p[targets[row]]);
+    if (targets && lane == 0) losses[row] = targets[row] < 0 ? 0.0f : -logf(p[targets[row]]);  // -1 = ignored
 }
 
-// dlogits += (probs - onehot(target)) * dloss, with dloss = 1/(B*T) for every row.
+// dlogits += (probs - onehot(target)) * dloss, with dloss = 1/(number of real
+// targets) for every row that has one, and nothing for ignored rows (target -1).
 __global__ void crossentropy_softmax_backward_kernel(float* dlogits, const float* probs, const int* targets,
                                                      float dloss, int N, int V) {
     long idx = (long)blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= (long)N * V) return;
     int n = idx / V, i = idx % V;
+    if (targets[n] < 0) return;
     dlogits[idx] += (probs[idx] - (i == targets[n] ? 1.0f : 0.0f)) * dloss;
 }
 

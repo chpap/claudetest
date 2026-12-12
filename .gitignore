@@ -4,3 +4,11 @@ gradcheck
 test_gpu
 data/input.txt
 *.o
+mt_cpu
+mt_gpu
+*.bin
+data/translate/
+data/downloads/
+data/translate_toy/
+__pycache__/
+lora-mt/

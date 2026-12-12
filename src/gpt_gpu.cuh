@@ -21,6 +21,7 @@ struct GPTGPU {
     int *d_inputs = nullptr, *d_targets = nullptr;
     std::vector<float> h_losses;
     float mean_loss = -1.0f;
+    int n_targets = 0;  // positions with a real target (target != -1)
 
     // Weights are initialised on the host with the exact same code as the CPU
     // model, then copied over, so both start from identical weights.
@@ -127,8 +128,9 @@ struct GPTGPU {
             // Bring the per-position losses back and average them on the host.
             cudaCheck(cudaMemcpy(h_losses.data(), a[A_LOSSES], BT * sizeof(float), cudaMemcpyDeviceToHost));
             double s = 0.0;
-            for (int i = 0; i < BT; i++) s += h_losses[i];
-            mean_loss = (float)(s / BT);
+            n_targets = 0;
+            for (int i = 0; i < BT; i++) { s += h_losses[i]; n_targets += tgt[i] >= 0; }
+            mean_loss = n_targets ? (float)(s / n_targets) : 0.0f;
         } else {
             mean_loss = -1.0f;
         }
@@ -148,7 +150,7 @@ struct GPTGPU {
         const int rows_grid = ceil_div((long)BT * 32, TPB);
 
         gpu::crossentropy_softmax_backward_kernel<<<ceil_div((long)BT * V, TPB), TPB>>>(
-            da[A_LOGITS], a[A_PROBS], d_targets, 1.0f / BT, BT, V);
+            da[A_LOGITS], a[A_PROBS], d_targets, 1.0f / (n_targets > 0 ? n_targets : 1), BT, V);
         gpu::matmul_backward(da[A_LNF], dp[P_WTE], nullptr, da[A_LOGITS], a[A_LNF], p[P_WTE], BT, C, V);
         float* xL = a[A_RESIDUAL3] + (long)(L - 1) * BT * C;
         float* dxL = da[A_RESIDUAL3] + (long)(L - 1) * BT * C;
@@ -201,6 +203,13 @@ struct GPTGPU {
         gpu::adamw_kernel<<<ceil_div((long)num_params, 256), 256>>>(params_mem, grads_mem, m_mem, v_mem,
                                                                    (long)num_params, lr, b1, b2, bc1, bc2, 1e-8f, wd);
         cudaCheck(cudaGetLastError());
+    }
+
+    // Probabilities for one position (row = b*T + t) after forward().
+    void probs_row(int row, float* out) const { to_host(out, acts.t[A_PROBS] + (long)row * cfg.vocab_size, cfg.vocab_size); }
+    void get_params(std::vector<float>& out) const { out.resize(num_params); to_host(out.data(), params_mem, num_params); }
+    void set_params(const std::vector<float>& in) {
+        cudaCheck(cudaMemcpy(params_mem, in.data(), num_params * sizeof(float), cudaMemcpyHostToDevice));
     }
 
     // Copy a device tensor to the host, e.g. for the CPU-vs-GPU test or sampling.

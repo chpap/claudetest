@@ -12,6 +12,9 @@ int main() {
     Rng rng(5);
     std::vector<int> inp(B * T), tgt(B * T);
     for (int i = 0; i < B * T; i++) { inp[i] = rng.next_u32() % 64; tgt[i] = rng.next_u32() % 64; }
+    // Mark some positions as "no target" (-1), as translation training does
+    // for the source sentence, so the masked loss is checked too.
+    for (int i = 0; i < B * T; i += 3) tgt[i] = -1;
 
     model.forward(inp.data(), tgt.data(), B, T);
     model.zero_grad();
